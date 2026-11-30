@@ -1,6 +1,6 @@
 {
-  "version": "6.78",
-  "notes": "В компактной карточке доната обе кнопки расположены внизу. Добавлены контроль WebSocket DonatePay и исправления проверки входа при выдаче.",
+  "version": "6.84",
+  "notes": "Прозвища Kick и VK сохраняются при смене ника. Старые имена переносятся по ID из архива чата. Предпросмотр ссылок работает в ленте и ветках ответов. Значок резерва встроен в расширение.",
   "files": [
     {
       "path": "background.js",
@@ -9,8 +9,8 @@
     },
     {
       "path": "chat.js",
-      "sha256": "9c0601c054eb2d0ebcc59b88a3a7ac6e3c23347b23c31e5bd619343b35d9b5a5",
-      "size": 341245
+      "sha256": "553f23d359567bf57f58e08130d9d96af99c8153c853c4f9a7374e9b431221d5",
+      "size": 360069
     },
     {
       "path": "config.js",
@@ -79,7 +79,7 @@
     },
     {
       "path": "manifest.json",
-      "sha256": "8a9dd24b6110fdabc2a610bcd1d8ff3da611a0aef3b65f2c402ee192abe1f810",
+      "sha256": "0eef74e53f419d1233f38f1f39d9be7f60331181d6c286629fd1394f130801b1",
       "size": 2333
     },
     {
@@ -119,8 +119,8 @@
     },
     {
       "path": "transfer.js",
-      "sha256": "75116d6aa5cb15eb02db4ace87e175b5555fa7c3b1d4e34e173031caabe6f9af",
-      "size": 9913
+      "sha256": "ad0e1d2fd18b8958d491217b77d37cbcd65b36a20f3dc39ac2d20b0c42a3eaca",
+      "size": 10078
     },
     {
       "path": "ui.css",

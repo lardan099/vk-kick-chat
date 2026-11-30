@@ -6,7 +6,7 @@ if (MC_EXT.skip) return;
 // ==UserScript==
 // @name         Merged Chat (Kick + VK Play Live)
 // @namespace    grpzdc.mergedchat
-// @version      6.78
+// @version      6.84
 // @description  Перехватывает WebSocket реальных чатов Kick и VK Play Live, собирает все сообщения и рисует единую ленту своим дизайном. Сохраняет весь функционал родных чатов (авторизация, бан и т.д.).
 // @match        https://kick.com/popout/*/chat*
 // @match        https://dashboard.kick.com/*
@@ -50,7 +50,7 @@ if (MC_EXT.skip) return;
     const REPLY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v5"/></svg>';
     const KICK_ICON_URL = 'https://www.google.com/s2/favicons?domain=kick.com&sz=64';
     const SITE_ONLINE_URL = 'https://pzdcflix.live/api/online';
-    const SITE_ICON_URL = 'https://cdn.7tv.app/emote/01F6QWHR20000EB9BSAR8G1DKZ/4x.avif';
+    const SITE_ICON_URL = 'data:image/webp;base64,UklGRvoDAABXRUJQVlA4WAoAAAAQAAAAHwAAHwAAQUxQSLMAAAABgGPb2rHn/jaDMpXbVP8AslLaGYDnwDYpbdR20pmtncq28/zGnUFETAAAa+XCxfPVVkOqAo68zrm900EXQlVUPbgD/42PfrgD/k6PNrnUAYwD7kjLYX0sgFU387ZUATdXmhQk938ayz1LE9o/TWgXtEHWfw5J1u0kt7uFJb20DJKcWiki8/FgfA+V6MF4Sod/5P4LwPlrBEfODKwckBZA+klhVYM0qyFt2sDZtIJzHofQAQBWUDggIAMAALAUAJ0BKiAAIAA+FQiDQSEG/qsABABRLYATplCOBvRvxA5M/bbt3k58AD7ZvUl/qv5AcAD9QP9V/gOwp5QHWAegB5XvsU/ar7Nd2BfVfwg6kztb69ftHlpXvOcJ/jf47eYDXGvjH9H/G7UevyV1439w9Bz+8/kvmC+MP9d+W/0C/xT+Tf2v+vftz/b///9M3UFfrscuzF/ZSut7RmRiC5Tu9IzFFJH6YWhPPtIwAAD+//5AfW/Qd+JnUc13ym8GMXQ7cJo5WUIQNxJbBKLnzSEOn3EG0dvixm/TmQj1vdvlZsj+P8mfEedYBNNtlypQ3fOY2q6+S0RezUDm31GGy2DHj2H5ictF98Wnrv66Dsf6/z3H3r6um7KSqQVjJyo5pf582cvVfP/PgfFw5bG2WguBCdTvmagYTn//4Lr3qPzHllodxwj3MdgqLxNn4Nxgu7m//6I69qwRRQ7zDtI1HvjjF785akwfOizXxDyJ/+Zj8msuL+ou8VcLSOYiW/acAdKnEGWHvKNyYzqHBuc/yev++izw1RHsJT+8edODldeBrJGn5OH5p/UllSCiWk7CbbK7/22msUUg5K/Bgs2irZOEh1ocZruOdJckoV2iMzU7i60X5b5UsS1Ye7g1QYU//zu8inhNA/ZWT2f7a5aYt9gwOfwgIlQyR/LeOXBPjhf7h+2SBTSOpJUiq30i8QjH6XsugBHV9N67kLTIqLJeuBRH871nXN1CYwq//tDPr7R7O9n/pH65ZGmn9RaecqW+aJ/im7wYHAn58OayG8sTVjYT1o9U1o2LZND5UIfGNDffb8QWFkhedPnor6nuptCpeZAaM4oTm7UndO66BEPyQqJ/Qbf7QJNq5XQf8haENenfOH+2xH7QBqT9Tpc9WmWqmB5K5T9mdwdL22pBJqECHVBE7AJjMUSTdVSM+Chg2dM67H3K1euHJzvNcCWGkgUZP/26zj/zVPoB+XcsoPVWK/Bf5NZfayIPc9VBZUV3Ej/jRSNY3ygQOl/6csocXC2b0po/zLmQoFf4LSuPDowZv7+2uq2Cf/DEOUP1cLV1IAAA';
     // 10.2026: Kick сменил ключ Pusher (старый 32cbd69e… отвечает 4001 «not in this cluster»)
     // и теперь выдаёт его через web.kick.com/api/v1/realtime/.../chat/connection.
     // Сам сайт по умолчанию ходит в Centrifugo, Pusher отдаётся, только если просить его одного.
@@ -180,26 +180,76 @@ if (MC_EXT.skip) return;
         });
         GM_setValue(HIGHLIGHT_USERS_KEY, map);
     }
-    function localAliasKey(platform, name, userId='') {
+    const seenAliasIds = new Map();
+    function localAliasKey(platform, name) {
         // Ник уникален внутри платформы; ключ по нику позволяет одинаково
         // переименовать сообщения, ответы и упоминания, где userId бывает пустым.
         return `${platform}:${String(name || '').trim().toLowerCase()}`;
     }
+    function aliasUserId(aliases, platform, nick, userId) {
+        const nameKey = localAliasKey(platform, nick);
+        const prefix = platform + '-id:';
+        const id = String(userId || '').trim();
+        if (/^[1-9]\d*$/.test(id)) {
+            if (nick) seenAliasIds.set(nameKey, seenAliasIds.has(nameKey) && seenAliasIds.get(nameKey) !== id ? '' : id);
+            return id;
+        }
+        if (seenAliasIds.has(nameKey)) return seenAliasIds.get(nameKey);
+        const matches = Object.keys(aliases).filter(key => key.startsWith(prefix) && aliases[key]?.names?.includes(nick));
+        return matches.length === 1 ? matches[0].slice(prefix.length) : '';
+    }
     function getLocalAlias(platform, name, userId='') {
         const aliases = GM_getValue(LOCAL_ALIASES_KEY, {}) || {};
-        return aliases[localAliasKey(platform, name, userId)]
-            || aliases[localAliasKey(platform, name, '')]
-            || '';
+        const nameKey = localAliasKey(platform, name);
+        const nick = nameKey.slice(platform.length + 1);
+        const id = aliasUserId(aliases, platform, nick, userId);
+        const entry = aliases[platform + '-id:' + id];
+        if (entry?.alias) {
+            if (nick && !entry.names.includes(nick)) {
+                entry.names.push(nick);
+                GM_setValue(LOCAL_ALIASES_KEY, aliases);
+            }
+            return entry.alias;
+        }
+        return aliases[nameKey] || '';
     }
     function saveLocalAlias(platform, name, userId, alias) {
         const aliases = GM_getValue(LOCAL_ALIASES_KEY, {}) || {};
         const value = String(alias || '').trim();
-        const keys = [localAliasKey(platform, name, userId), localAliasKey(platform, name, '')];
-        keys.forEach(key => {
-            if(value) aliases[key] = value;
-            else delete aliases[key];
-        });
+        const key = localAliasKey(platform, name);
+        const nick = key.slice(platform.length + 1);
+        const id = aliasUserId(aliases, platform, nick, userId);
+        if (id) {
+            const idKey = platform + '-id:' + id;
+            const names = [...new Set([...(aliases[idKey]?.names || []), nick].filter(Boolean))];
+            if (value) aliases[idKey] = { alias:value, names };
+            else delete aliases[idKey];
+            for (const old of names) delete aliases[localAliasKey(platform, old)];
+        } else if (value) aliases[key] = value;
+        else delete aliases[key];
         GM_setValue(LOCAL_ALIASES_KEY, aliases);
+    }
+    async function migrateLocalAliases(refresh) {
+        const saved = GM_getValue(LOCAL_ALIASES_KEY, {}) || {};
+        for (const [key, value] of Object.entries(saved)) {
+            const match = /^(kick|vk):(.+)$/.exec(key);
+            if (!match || !value || typeof value !== 'string') continue;
+            const [, platform, nick] = match;
+            const users = await new Promise(resolve => GM_xmlhttpRequest({
+                url:'https://pzdcflix.live/api/chat/users/search?limit=100&username=' + encodeURIComponent(nick),
+                anonymous:true, responseType:'json', timeout:6000,
+                onload:r => resolve(r.status === 200 && Array.isArray(r.response?.users) ? r.response.users : []),
+                onerror:() => resolve([]), ontimeout:() => resolve([])
+            }));
+            const ids = new Set(users.filter(u => u.source === platform && localAliasKey(platform, u.name) === key && /^[1-9]\d*$/.test(u.userId)).map(u => String(u.userId)));
+            if (ids.size !== 1) continue;
+            const [id] = ids;
+            if (seenAliasIds.has(key) && seenAliasIds.get(key) !== id) continue;
+            const aliases = GM_getValue(LOCAL_ALIASES_KEY, {}) || {};
+            if (aliases[key] !== value) continue;
+            saveLocalAlias(platform, nick, id, aliases[platform + '-id:' + id]?.alias || value);
+            refresh(platform);
+        }
     }
     function cleanChatText(value) {
         return String(value || '')
@@ -587,6 +637,7 @@ if (MC_EXT.skip) return;
                 rawId: msgId,
                 chatroomId,
                 name: d.sender.username || '???',
+                userId: d.sender.id || d.sender.user_id || '',
                 color: ident.color || '',
                 content: d.content || '',
                 badges_v2: (ident.badges_v2 || []).map(b => ({ url: b.image_url, name: b.name })),
@@ -596,6 +647,7 @@ if (MC_EXT.skip) return;
                         id: d.metadata.original_message?.id ? 'kick_' + d.metadata.original_message.id : '',
                         rawId: d.metadata.original_message?.id || '',
                         name: d.metadata.original_sender.username,
+                        userId: d.metadata.original_sender.id || d.metadata.original_sender.user_id || '',
                         content: d.metadata.original_message?.content || ''
                     }
                     : null
@@ -667,6 +719,7 @@ if (MC_EXT.skip) return;
                 rawId,
                 chatroomId: String(KICK_CHATROOM_ID),
                 name,
+                userId,
                 color,
                 content,
                 badges_v2,
@@ -784,6 +837,7 @@ if (MC_EXT.skip) return;
                 id: id ? 'vk_' + id : '',
                 rawId: id || '',
                 name,
+                userId: u.id || p.userId || p.user_id || '',
                 content: vkTextFromParts(parts),
                 parts
             };
@@ -986,6 +1040,218 @@ if (MC_EXT.skip) return;
     // ============================================================
     // ВИДЖЕТ (режим #feed)
     // ============================================================
+    function mediaPreview(link) {
+        let url;
+        try { url = new URL(link.href); } catch { return null; }
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port) return null;
+        const host = url.hostname.toLowerCase().replace(/^www\./, '');
+        const path = url.pathname;
+        if (host === 'cdn.discordapp.com' || host === 'media.discordapp.net') {
+            if (!/^\/(?:ephemeral-)?attachments\/\d+\/\d+\/[^/]+$/i.test(path)) return null;
+            const kind = /\.(?:mp4|webm|mov)$/i.test(path) ? 'video' :
+                /\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(path) ? 'img' : null;
+            return kind && { title:'Discord', kind, src:'https://' + host + path + url.search };
+        }
+        if (host === 'discord.gg' || host === 'discord.com' || host === 'discordapp.com') {
+            const channel = host !== 'discord.gg' && path.match(/^\/channels\/(?:@me|\d+)\/\d+(?:\/(\d+))?\/?$/);
+            if (channel) return { title:'Discord', kind:'notice', text:channel[1] ? 'Сообщение доступно в Discord при наличии доступа к каналу.' : 'Содержимое канала можно посмотреть в Discord при наличии доступа.' };
+            const invite = path.match(host === 'discord.gg' ? /^\/([\w-]+)\/?$/ : /^\/invite\/([\w-]+)\/?$/);
+            return invite && { title:'Discord', kind:'invite', src:'https://discord.com/api/v10/invites/' + invite[1] + '?with_counts=true' };
+        }
+        if (/^(?:(?:img|m)\.)?pzdcflix\.(?:live|ru)$/.test(host)) {
+            if (/^\/i\/[\w-]{6,32}\.png$/i.test(path)) return { title:'ПЗДЦФликс', kind:'img', src:'https://' + host + path };
+            if (!host.startsWith('img.') && /^\/(?:kino(?:\/[a-z0-9-]{1,80})?|zapisi|chat|tv|tg|store|about_me|777)?\/?$/.test(path)) {
+                return { title:'ПЗДЦФликс', kind:'page', src:'https://pzdcflix.live' + path };
+            }
+            return null;
+        }
+        if (host === 't.me' || host === 'telegram.me') {
+            const post = path.match(/^\/(?:s\/)?([a-z][a-z0-9_]{2,31})\/([1-9]\d*)\/?$/i);
+            if (!post) return null;
+            const dark = document.documentElement.dataset.theme === 'dark' ? '&dark=1' : '';
+            return { title:'Telegram', src:'https://t.me/' + post[1] + '/' + post[2] + '?embed=1&mode=tme' + dark };
+        }
+        if (host === 'instagram.com' || host === 'm.instagram.com') {
+            const post = path.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?$/);
+            if (!post) return null;
+            const kind = post[1] === 'reels' ? 'reel' : post[1];
+            return { title:'Instagram', src:'https://www.instagram.com/' + kind + '/' + post[2] + '/embed/' };
+        }
+        let id;
+        if (host === 'youtu.be') id = path.match(/^\/([^/]+)\/?$/)?.[1];
+        else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+            id = path === '/watch' ? url.searchParams.get('v') : path.match(/^\/(?:shorts|live|embed)\/([^/]+)\/?$/)?.[1];
+        }
+        if (!/^[\w-]{11}$/.test(id || '')) return null;
+        const time = url.searchParams.get('t') || url.searchParams.get('start') || '';
+        const duration = time.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+        const start = duration ? Number(duration[1] || 0)*3600 + Number(duration[2] || 0)*60 + Number(duration[3] || 0) : 0;
+        return { title:'YouTube', src:'https://www.youtube-nocookie.com/embed/' + id + (Number.isSafeInteger(start) && start > 0 ? '?start=' + start : '') };
+    }
+
+    async function previewDetails(media) {
+        if (media.kind === 'invite') {
+            const response = await fetch(media.src, { credentials:'omit', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(8000) });
+            if (!response.ok) throw new Error('Discord ' + response.status);
+            const data = await response.json();
+            const guild = data.guild;
+            return { name:guild?.name || data.channel?.name || 'Приглашение Discord',
+                description:Number.isInteger(data.approximate_member_count) ? 'Участников: ' + data.approximate_member_count.toLocaleString('ru-RU') : guild?.description,
+                image:/^\d+$/.test(guild?.id) && /^(?:a_)?[a-f0-9]{32}$/.test(guild?.icon) ? 'https://cdn.discordapp.com/icons/' + guild.id + '/' + guild.icon + '.png?size=128' : '' };
+        }
+        const html = await new Promise((resolve, reject) => GM_xmlhttpRequest({
+            url:media.src, anonymous:true, timeout:8000,
+            onload:r => r.status === 200 ? resolve(r.responseText) : reject(new Error('HTTP ' + r.status)),
+            onerror:reject, ontimeout:reject
+        }));
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const doc = template.content;
+        const meta = key => doc.querySelector('meta[property="og:' + key + '"]')?.content;
+        const name = meta('title') || doc.querySelector('title')?.textContent;
+        if (!name) throw new Error('Нет заголовка');
+        const image = new URL(meta('image') || '/icons/favicon.png', media.src);
+        return { name, description:meta('description') || doc.querySelector('meta[name="description"]')?.content,
+            image:image.origin === 'https://pzdcflix.live' && /^\/(?:kino-img|icons)\//.test(image.pathname) ? image.href : '' };
+    }
+
+    function setupMediaPreview(...containers) {
+        const panel = document.createElement('aside');
+        panel.id = 'mc-media-preview';
+        panel.hidden = true;
+        panel.setAttribute('aria-label', 'Предпросмотр ссылки');
+        panel.innerHTML = '<header><b></b><a target="_blank" rel="noopener">Открыть оригинал</a><button type="button" aria-label="Закрыть предпросмотр">×</button></header><div class="media-viewport"></div>';
+        document.body.appendChild(panel);
+        const viewport = panel.querySelector('.media-viewport');
+        let active, container, frame, showTimer, hideTimer;
+        function close() {
+            clearTimeout(showTimer); clearTimeout(hideTimer);
+            panel.hidden = true;
+            viewport.replaceChildren();
+            active = container = frame = null;
+        }
+        function position() {
+            if (!active || panel.hidden) return;
+            const r = active.getBoundingClientRect(), bounds = container.getBoundingClientRect();
+            if (!active.getClientRects().length || r.bottom <= bounds.top || r.top >= bounds.bottom) { close(); return; }
+            const above = r.top - 12, below = innerHeight - r.bottom - 12;
+            const onTop = above > below;
+            panel.style.maxHeight = Math.max(90, onTop ? above : below) + 'px';
+            panel.style.left = Math.max(6, Math.min(r.left, innerWidth - panel.offsetWidth - 6)) + 'px';
+            panel.style.top = Math.max(6, Math.min(onTop ? r.top - panel.offsetHeight - 5 : r.bottom + 5, innerHeight - panel.offsetHeight - 6)) + 'px';
+        }
+        function enter(e) {
+            const link = e.target.closest?.('a[href]');
+            if (!link || !e.currentTarget.contains(link)) return;
+            const media = mediaPreview(link);
+            if (!media) return;
+            clearTimeout(hideTimer);
+            if (link === active) return;
+            close();
+            active = link;
+            container = e.currentTarget;
+            showTimer = setTimeout(() => {
+                if (!link.isConnected) { close(); return; }
+                panel.dataset.provider = media.title;
+                panel.querySelector('b').textContent = media.title;
+                panel.querySelector('a').href = link.href;
+                if (media.kind === 'notice') {
+                    const note = document.createElement('article');
+                    note.textContent = media.text;
+                    viewport.replaceChildren(note);
+                } else if (media.kind === 'invite' || media.kind === 'page') {
+                    const card = document.createElement('article');
+                    card.textContent = 'Загрузка…';
+                    viewport.replaceChildren(card);
+                    previewDetails(media).then(details => {
+                        if (!card.isConnected) return;
+                        const name = document.createElement('strong');
+                        name.textContent = details.name;
+                        card.replaceChildren(name);
+                        if (details.image) {
+                            const image = document.createElement('img');
+                            image.alt = '';
+                            image.onerror = () => { image.remove(); position(); };
+                            image.src = details.image;
+                            card.prepend(image);
+                        }
+                        if (details.description) {
+                            const description = document.createElement('p');
+                            description.textContent = details.description;
+                            card.append(description);
+                        }
+                        position();
+                    }).catch(() => { if (card.isConnected) { card.textContent = 'Предпросмотр недоступен'; position(); } });
+                } else if (media.kind) {
+                    const element = document.createElement(media.kind);
+                    if (media.kind === 'video') {
+                        element.controls = true;
+                        element.playsInline = true;
+                        element.preload = 'metadata';
+                        element.onloadedmetadata = position;
+                    } else {
+                        element.alt = 'Изображение';
+                        element.onload = position;
+                    }
+                    element.onerror = () => {
+                        if (!element.isConnected) return;
+                        const note = document.createElement('article');
+                        note.textContent = 'Файл недоступен';
+                        viewport.replaceChildren(note);
+                        position();
+                    };
+                    viewport.replaceChildren(element);
+                    element.src = media.src;
+                } else {
+                    frame = document.createElement('iframe');
+                    frame.title = media.title;
+                    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+                    frame.allowFullscreen = true;
+                    frame.allow = 'encrypted-media; picture-in-picture; fullscreen';
+                    frame.src = media.src;
+                    viewport.replaceChildren(frame);
+                }
+                panel.hidden = false;
+                position();
+            }, 280);
+        }
+        function leave(e) {
+            if (e.relatedTarget && (panel.contains(e.relatedTarget) || active?.contains(e.relatedTarget))) return;
+            clearTimeout(showTimer);
+            if (panel.hidden) close();
+            else { clearTimeout(hideTimer); hideTimer = setTimeout(close, 350); }
+        }
+        for (const root of containers) {
+            root.addEventListener('mouseover', enter);
+            root.addEventListener('focusin', enter);
+            for (const event of ['mouseout', 'focusout']) root.addEventListener(event, e => {
+                if (active?.contains(e.target)) leave(e);
+            });
+            root.addEventListener('scroll', position, { passive:true });
+        }
+        panel.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+        panel.addEventListener('focusin', () => clearTimeout(hideTimer));
+        panel.addEventListener('mouseleave', leave);
+        panel.addEventListener('focusout', leave);
+        panel.querySelector('button').addEventListener('click', close);
+        document.addEventListener('keydown', e => {
+            if (e.key !== 'Escape' || !active) return;
+            if (!panel.hidden) e.preventDefault();
+            close();
+        });
+        window.addEventListener('resize', position);
+        window.addEventListener('message', e => {
+            if (!frame || e.source !== frame.contentWindow || e.origin !== 'https://t.me') return;
+            let data;
+            try { data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+            if (data?.event === 'resize' && Number.isFinite(data.height) && data.height > 0) {
+                frame.style.height = Math.min(20000, Math.ceil(data.height)) + 'px';
+                position();
+            }
+        });
+        return close;
+    }
+
     function startFeed() {
         captureKickToken();
         // -------- стили + разметка --------
@@ -1022,6 +1288,19 @@ if (MC_EXT.skip) return;
             .links-btn:hover{background:#3d7a37}
             #chat{flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px;scroll-behavior:smooth}
             #chat::-webkit-scrollbar{width:0}
+            #mc-media-preview{position:fixed;z-index:999998;display:flex;flex-direction:column;width:min(390px,calc(100vw - 12px));overflow:hidden;
+                background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:10px;box-shadow:0 6px 24px #0005}
+            #mc-media-preview[hidden]{display:none}
+            #mc-media-preview header{display:flex;flex:none;align-items:center;gap:10px;padding:4px 9px;font:600 12px/1.5 system-ui}
+            #mc-media-preview header a{margin-left:auto;color:var(--text);font-weight:400}
+            #mc-media-preview button{border:0;background:transparent;color:var(--text);font-size:20px;cursor:pointer}
+            #mc-media-preview .media-viewport{min-height:0;overflow:auto;overscroll-behavior:contain}
+            #mc-media-preview iframe{display:block;border:0;width:100%;height:min(420px,52vh)}
+            #mc-media-preview[data-provider="YouTube"] iframe{height:auto;aspect-ratio:16/9}
+            #mc-media-preview .media-viewport>img,#mc-media-preview video{display:block;width:100%;max-height:52vh;object-fit:contain}
+            #mc-media-preview article{display:flow-root;padding:10px 12px;overflow-wrap:anywhere}
+            #mc-media-preview article img{float:left;width:62px;height:72px;object-fit:contain;margin-right:10px}
+            #mc-media-preview article p{margin:4px 0 0;font-size:13px}
             #stale-wrap{position:relative;height:0;flex:0 0 0;z-index:5}
             #stale-banner{display:none;position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:#c0392b;color:#fff;font-weight:700;font-size:12px;letter-spacing:.5px;padding:7px 14px;border-radius:16px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.5);white-space:nowrap;user-select:none;animation:f .15s ease-out}
             #stale-banner:hover{background:#e74c3c}
@@ -1570,6 +1849,7 @@ if (MC_EXT.skip) return;
         const replyComposeText = document.getElementById('reply-compose-text');
         const threadPanel = document.getElementById('thread-panel');
         const threadBody = document.getElementById('thread-body');
+        const closeMediaPreview = setupMediaPreview(chat, threadBody);
         const threadTitle = document.getElementById('thread-title');
 
         // Same theme and palette model as pzdcflix.live. Defaults intentionally
@@ -1912,12 +2192,10 @@ if (MC_EXT.skip) return;
         GM_addValueChangeListener(LOCAL_ALIASES_KEY, (key, oldValue, newValue, remote) => {
             if(remote) document.querySelectorAll('.name[data-name],.mention[data-name],.mod-name[data-name],.reply-name[data-name]').forEach(applyAliasToElement);
         });
-        function refreshLocalAliases(platform, name, userId=''){
+        function refreshLocalAliases(platform){
             document.querySelectorAll('.name[data-name],.mention[data-name],.mod-name[data-name],.reply-name[data-name]').forEach(el => {
                 const elPlatform = el.dataset.plat || el.closest('.msg')?.dataset.plat || 'vk';
-                const elName = el.dataset.name || '';
-                const elUserId = el.dataset.userid || '';
-                if(elPlatform === platform && (elUserId && userId ? String(elUserId) === String(userId) : elName.toLowerCase() === String(name).toLowerCase())) {
+                if(elPlatform === platform) {
                     applyAliasToElement(el);
                 }
             });
@@ -3187,12 +3465,12 @@ if (MC_EXT.skip) return;
                     } else {
                         saveLocalAlias(platform, name, userId, clean);
                     }
-                    refreshLocalAliases(platform, name, userId);
+                    refreshLocalAliases(platform);
                     closeNickMenu();
                 }
                 else if(b.dataset.nm === 'rename-reset'){
                     saveLocalAlias(platform, name, userId, '');
-                    refreshLocalAliases(platform, name, userId);
+                    refreshLocalAliases(platform);
                     closeNickMenu();
                 }
                 else if(b.dataset.nm === 'history'){ closeNickMenu(); openHistory(name, platform, userId); }
@@ -3286,6 +3564,7 @@ if (MC_EXT.skip) return;
             requestAnimationFrame(() => threadBody.querySelector('.thread-current')?.scrollIntoView({ block:'center' }));
         }
         function closeThread(){
+            closeMediaPreview();
             threadPanel.classList.remove('open');
             threadPanel.setAttribute('aria-hidden', 'true');
         }
@@ -3299,11 +3578,11 @@ if (MC_EXT.skip) return;
         }
         document.getElementById('thread-close').addEventListener('click', closeThread);
         document.addEventListener('keydown', e => {
-            if(e.key === 'Escape' && threadPanel.classList.contains('open')) closeThread();
+            if(e.key === 'Escape' && !e.defaultPrevented && threadPanel.classList.contains('open')) closeThread();
         });
         document.addEventListener('click', e => {
             if(!threadPanel.classList.contains('open')) return;
-            if(threadPanel.contains(e.target) || e.target.closest('.reply[data-parent-id]')) return;
+            if(threadPanel.contains(e.target) || e.target.closest('.reply[data-parent-id], #mc-media-preview')) return;
             closeThread();
         });
         threadBody.addEventListener('click', e => {
@@ -4433,6 +4712,7 @@ if (MC_EXT.skip) return;
                 rawId: msgId,
                 chatroomId,
                 name: d?.sender?.username || '???',
+                userId: d?.sender?.id || d?.sender?.user_id || '',
                 color: ident.color || '',
                 content: d?.content || '',
                 badges_v2: (ident.badges_v2 || []).map(b => ({ url: b.image_url, name: b.name })),
@@ -4442,6 +4722,7 @@ if (MC_EXT.skip) return;
                         id: d.metadata.original_message?.id ? 'kick_' + d.metadata.original_message.id : '',
                         rawId: d.metadata.original_message?.id || '',
                         name: d.metadata.original_sender.username,
+                        userId: d.metadata.original_sender.id || d.metadata.original_sender.user_id || '',
                         content: d.metadata.original_message?.content || ''
                     }
                     : null
@@ -4483,6 +4764,7 @@ if (MC_EXT.skip) return;
             for(const m of q){ if(m._seq>lastSeen[platform]){ lastSeen[platform]=m._seq; render(m); } }
         }
         // стартовое состояние: сперва восстанавливаем свою ленту после релоада…
+        migrateLocalAliases(refreshLocalAliases).catch(error => console.debug('[MergedChat] alias migration', error));
         const savedFeed = GM_getValue(FEED_BUFFER_KEY, []) || [];
         const savedSeen = GM_getValue(FEED_SEEN_KEY, null);
         if(savedSeen && typeof savedSeen === 'object'){

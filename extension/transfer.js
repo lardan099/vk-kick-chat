@@ -46,7 +46,10 @@ const aliasCount = d => isObj(unwrap(d[KEYS.aliases])) ? Object.keys(unwrap(d[KE
 function asAliasMap(obj) {
     if (!isObj(obj)) return null;
     const entries = Object.entries(obj);
-    if (!entries.length || !entries.every(([k, v]) => /^(kick|vk):/.test(k) && typeof v === 'string')) return null;
+    if (!entries.length || !entries.every(([k, v]) =>
+        (/^(kick|vk):/.test(k) && typeof v === 'string') ||
+        (/^(kick|vk)-id:[1-9]\d*$/.test(k) && typeof v?.alias === 'string' && Array.isArray(v.names) && v.names.every(n => typeof n === 'string'))
+    )) return null;
     return { [KEYS.aliases]: obj };
 }
 
